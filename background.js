@@ -1,5 +1,7 @@
-async function callGeminiAPI(text, apiKey, isShort) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+async function getSummaryFromProxy(text, isShort) {
+  // Point directly to your autonomous proxy
+  const PROXY_URL =
+    "https://summerizer-extension-proxy-x1q3.vercel.app/api/summarize";
 
   const lengthInstruction = isShort
     ? "Provide EXACTLY 3 bullet points for the summary."
@@ -13,18 +15,24 @@ async function callGeminiAPI(text, apiKey, isShort) {
     Content: ${text}
   `;
 
-  const response = await fetch(endpoint, {
+  const response = await fetch(PROXY_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
+      text: prompt,
     }),
   });
 
-  if (!response.ok) throw new Error("API request failed. Check API key.");
+  if (!response.ok) throw new Error("Proxy server request failed.");
   const data = await response.json();
 
-  const rawText = data.candidates[0].content.parts[0].text;
+  // Catch Groq API errors before trying to read the 'choices' array
+  if (data.error) {
+    throw new Error(`API Error: ${data.error.message || "Unknown error"}`);
+  }
+
+  // Groq's API returns the AI's message inside choices[0].message.content
+  const rawText = data.choices[0].message.content;
   const cleanJsonText = rawText
     .replace(/```json/g, "")
     .replace(/```/g, "")
@@ -35,25 +43,15 @@ async function callGeminiAPI(text, apiKey, isShort) {
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "PROCESS_SUMMARY") {
-    chrome.storage.local.get(["aiApiKey"], async (result) => {
-      if (!result.aiApiKey) {
-        sendResponse({
-          error: "API Key missing. Please set it in the extension options.",
-        });
-        return;
-      }
-
-      try {
-        const aiResult = await callGeminiAPI(
-          request.content,
-          result.aiApiKey,
-          request.isShort
-        );
+    // No more checking for an API key! Just call the proxy directly.
+    getSummaryFromProxy(request.content, request.isShort)
+      .then((aiResult) => {
         sendResponse({ success: true, data: aiResult });
-      } catch (error) {
+      })
+      .catch((error) => {
         sendResponse({ error: error.message || "Failed to generate summary." });
-      }
-    });
-    return true;
+      });
+
+    return true; // Keeps the message channel open for the async response
   }
 });
